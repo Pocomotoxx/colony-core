@@ -46,7 +46,7 @@ export const USAGE = `colony <command> [options]    (every command prints JSON; 
   profile show | profile reset            your answers so far / start over
   verify <taskId> [--timeout-sec N] -- <command> [args...]   the colony runs the check itself and records the evidence; a failed run lowers the quality
   start --dir <project>                   boot the project and print how to work (the rules, the task loop, whether the host's hooks are installed)
-  boot [--accept-changes]                 load the state; --accept-changes takes a ledger/audit edited outside the colony as it is (after you reviewed it)
+  boot [--accept-changes]                 load the state; --accept-changes takes a ledger/audit edited outside the colony as it is (for the user, after a review; the guard refuses it to the agent)
   rate <taskId> --quality 0..1            rate a finished task after the fact; the colony memory learns from your rating
   fail <taskId> --error <text>            mark a task failed  [--quality 0..1: how far it got]
   propose <taskId> <topic> --as <member>  [--quorum N | --strategy majority|supermajority|byzantine|unanimous] [--timeout-min M] [--data text]

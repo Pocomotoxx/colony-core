@@ -29,6 +29,13 @@ const RULES: Rule[] = [
     reason: 'the colony hook subcommands are called by the host, not from a shell tool; run from here they could write forged evidence or change the hook configuration',
   },
   {
+    name: 'colony accepts an outside change of its own state',
+    // quoted arguments are skipped whole, so a separator inside a path ("R&D") does not hide the flag
+    pattern: /\b(?:cli(?:\.js)?|colony(?:\.cmd|\.exe)?)[\\"']*\s(?:"[^"]*"|'[^']*'|[^|;&"'])*["']?--accept-changes\b/i,
+    decision: 'deny',
+    reason: 'boot --accept-changes takes a state edited outside the colony as valid, so the agent must not run it: show the user what changed and let them run it in their own terminal',
+  },
+  {
     name: 'git config that changes how git runs code',
     pattern: /\bgit\s+(?:-c\s+\S+\s+)*config\b[^|;&]*(?:core\.hooksPath|core\.fsmonitor|core\.sshCommand|core\.editor|core\.pager|alias\.|credential\.helper|filter\.|diff\.external|receive\.denyCurrentBranch)/i,
     decision: 'deny',
