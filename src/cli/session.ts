@@ -226,12 +226,12 @@ export class ColonySession {
       }
       const integrity = await readIntegrity(stateDir);
       if (!options.acceptExternalChanges && integrity.state === 'damaged') {
-        integrityProblems.push(`${INTEGRITY_FILE} is damaged (it is not a valid record), so the state cannot be checked against the last save. Review the state, then run \`colony boot --accept-changes\` to record it as the new baseline.`);
+        integrityProblems.push(`${INTEGRITY_FILE} is damaged (it is not a valid record), so the state cannot be checked against the last save. The user reviews the state, then runs \`colony boot --accept-changes\` in their own terminal to record it as the new baseline.`);
       } else if (integrity.state === 'missing') {
         integrityNotes.push(`${INTEGRITY_FILE} is missing, so this state could not be checked against a last save. That is normal for a state from before the record existed; it is also what deleting the record looks like, and the colony cannot tell which. The next save writes a new record.`);
       }
       if (integrity.record && !options.acceptExternalChanges && integrity.record.ledger !== sha256(ledgerText)) {
-        integrityProblems.push(`${LEDGER_FILE} was changed outside the colony since its last save (its hash differs from the one recorded). Review the change, then run \`colony boot --accept-changes\` to take it as it is.`);
+        integrityProblems.push(`${LEDGER_FILE} was changed outside the colony since its last save (its hash differs from the one recorded). The user reviews the change, then runs \`colony boot --accept-changes\` in their own terminal to take it as it is.`);
       }
       hub.registry.restore(ledger.members);
       hub.orchestrator.restore(ledger.tasks);
@@ -279,7 +279,7 @@ export class ColonySession {
     }
     const integrity = await readIntegrity(stateDir);
     if (integrity.record && !options.acceptExternalChanges && !hub.audit.contains(integrity.record.audit)) {
-      session.integrityProblems.push(`${AUDIT_FILE} no longer holds the entries recorded at the last save (cut short or rewritten). Review it, then run \`colony boot --accept-changes\` to take it as it is.`);
+      session.integrityProblems.push(`${AUDIT_FILE} no longer holds the entries recorded at the last save (cut short or rewritten). The user reviews it, then runs \`colony boot --accept-changes\` in their own terminal to take it as it is.`);
     }
     await hub.consensus.expireDue(); // a proposal past its deadline is closed now, not at the next vote
     return session;
@@ -364,7 +364,8 @@ export class ColonySession {
       try {
         session = await ColonySession.open(dir, options);
         problems.push(...session.integrityProblems);
-        if (options.acceptExternalChanges) session.hub.audit.append({ type: 'integrity.accepted', aggregateId: 'integrity', actor: 'user' }, Date.now());
+        // 'host', not 'user': the colony cannot check that a person ran the command
+        if (options.acceptExternalChanges) session.hub.audit.append({ type: 'integrity.accepted', aggregateId: 'integrity', actor: 'host' }, Date.now());
       } catch (err) {
         problems.push(errorMessage(err));
       }

@@ -63,7 +63,9 @@ test('a ledger edited by hand is noticed: commands stop, diagnostics report, acc
   const accepted = await run('boot', '--accept-changes');
   assert.equal(accepted.code, 0);
   assert.equal((await run('status')).out.tasks[0].status, 'completed');
-  assert.equal((await run('audit', 'list', '--type', 'integrity.accepted')).out.entries.length, 1);
+  const entries = (await run('audit', 'list', '--type', 'integrity.accepted')).out.entries;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].actor, 'host', 'the log must not claim that a person accepted it');
 });
 
 test('an audit log cut short is noticed by every command, not only at the next boot', async () => {

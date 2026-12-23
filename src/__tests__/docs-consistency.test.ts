@@ -35,6 +35,12 @@ test('the README does not hard-code a test count, which would go stale', () => {
   assert.ok(!/\b\d{2,4}\s+teszt\b/.test(readme), 'a test count in the README goes out of date with the next test');
 });
 
+test('the package cannot be published by accident and lists what it ships', () => {
+  assert.equal(pkg.private, true);
+  // an allow list: without it npm packs everything in the folder, untracked files included
+  assert.deepEqual(pkg.files, ['dist', '!dist/__tests__', 'rulesets']);
+});
+
 test('every command in the README command table exists in the CLI usage', () => {
   const rows = readme.split('\n').filter((l) => /^\| `[a-z]/.test(l));
   assert.ok(rows.length > 20, 'the command table was found');

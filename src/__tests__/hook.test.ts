@@ -262,3 +262,25 @@ test('the host\'s settings file, which holds the guard\'s hooks, needs the user\
   ]) assert.equal((await call('Bash', { command })).decision, 'deny', command);
   assert.equal((await call('Bash', { command: 'node dist/cli.js status' })).decision, 'allow');
 });
+
+test('the agent may not accept an outside change of the colony state, but may boot and read about it', async () => {
+  for (const command of [
+    'node dist/cli.js boot --accept-changes',
+    'node "C:/a b/dist/cli.js" boot --accept-changes --dir "C:\\p"',
+    'node "/a/dist/cli.js" boot --dir "/work/R&D" --accept-changes',
+    'node dist/cli.js --accept-changes boot',
+    'node dist/cli boot "--accept-changes"',
+    'colony boot --accept-changes',
+    'cd x && colony.cmd boot --accept-changes',
+    'bash -c "node \\"/a/dist/cli.js\\" boot --accept-changes"',
+  ]) {
+    for (const tool of ['Bash', 'PowerShell']) {
+      const v = await call(tool, { command });
+      assert.equal(v.decision, 'deny', `${tool}: ${command}`);
+      assert.match(v.reason, /let them run it in their own terminal/);
+    }
+  }
+  for (const command of ['node dist/cli.js boot', 'colony boot --dir "/work/R&D"', 'grep -rn accept-changes src', 'colony status; grep -n -- --accept-changes README.md']) {
+    assert.equal((await call('Bash', { command })).decision, 'allow', command);
+  }
+});
