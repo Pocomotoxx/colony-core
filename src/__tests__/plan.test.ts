@@ -8,6 +8,7 @@ import type { PlannedStep } from '../chief/analysis.js';
 import { ColonyHub } from '../colony-hub.js';
 import { runCommand } from '../cli/commands.js';
 import type { AgentRole, ColonyTask } from '../types.js';
+import { asOlderState } from './older-state.js';
 
 const LONG = 'x'.repeat(200); // exactly the length where a task stops being "short"
 
@@ -308,7 +309,7 @@ test('plan warns when no member holds a role a step needs', async () => {
   ledger.members.find((m: any) => m.id === 'member_researcher').status = 'offline';
   await fs.writeFile(file, JSON.stringify(ledger), 'utf-8');
   // a hand-edited ledger stands for a state from before the integrity record: drop it
-  await fs.rm(path.join(path.dirname(file), 'integrity.json'), { force: true });
+  await asOlderState(path.dirname(file));
   const warned = await run('plan', id);
   assert.ok(warned.out.planWarnings.some((w: string) => /researcher/.test(w)));
 });

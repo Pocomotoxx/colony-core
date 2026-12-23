@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { BUILTIN_AGENT_PROFILES } from '../agents/agent-profiles.js';
-import { ColonySession, loadRules, resolveRevision, STATE_DIR } from './session.js';
+import { ColonySession, loadRules, resolveRevision, STATE_DIR, diffRules } from './session.js';
 import { withStateLock } from '../state-lock.js';
 
 import { CliError, CommandContext, CommandResult, Handler, OPTIONS } from './context.js';
@@ -46,7 +46,7 @@ export const USAGE = `colony <command> [options]    (every command prints JSON; 
   profile show | profile reset            your answers so far / start over
   verify <taskId> [--timeout-sec N] -- <command> [args...]   the colony runs the check itself and records the evidence; a failed run lowers the quality
   start --dir <project>                   boot the project and print how to work (the rules, the task loop, whether the host's hooks are installed)
-  boot [--accept-changes]                 load the state; --accept-changes takes a ledger/audit edited outside the colony as it is (for the user, after a review; the guard refuses it to the agent)
+  boot [--accept-changes]                 load the state; --accept-changes takes a ledger/audit edited outside the colony as it is, and cuts a damaged audit log at the damage, keeping a copy (for the user, after a review; the guard refuses it to the agent)
   rate <taskId> --quality 0..1            rate a finished task after the fact; the colony memory learns from your rating
   fail <taskId> --error <text>            mark a task failed  [--quality 0..1: how far it got]
   propose <taskId> <topic> --as <member>  [--quorum N | --strategy majority|supermajority|byzantine|unanimous] [--timeout-min M] [--data text]
@@ -166,7 +166,10 @@ async function dispatch(argv: string[], cwd: string): Promise<CommandResult> {
       currentRules.problems.length > 0 ||
       currentRules.rules.length !== booted.size ||
       currentRules.rules.some((r) => booted.get(r.path) !== r.sha256);
-    if (drifted) throw new CliError('rule files changed, vanished or became unreadable since boot: run `colony boot` again', 2);
+    if (drifted) {
+      const names = [...diffRules(boot.rules ?? [], currentRules.rules).map((c) => `${c.path} ${c.change}`), ...currentRules.problems];
+      throw new CliError(`rule files changed, vanished or became unreadable since boot (${names.join('; ')}): run \`colony boot\` again`, 2);
+    }
 
     const warnings: string[] = [];
     if (resolveRevision(dir).sha !== boot.revision) warnings.push('git revision changed since boot; run `colony boot` again');

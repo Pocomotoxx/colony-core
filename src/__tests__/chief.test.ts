@@ -11,6 +11,7 @@ import { ColonyRegistry } from '../coordination/colony-registry.js';
 import { BUILTIN_AGENT_PROFILES } from '../agents/agent-profiles.js';
 import { runCommand } from '../cli/commands.js';
 import type { AgentRole, ColonyMember, ColonyTask } from '../types.js';
+import { asOlderState } from './older-state.js';
 
 const member = (id: string, role: AgentRole = 'engineer', over: Partial<ColonyMember> = {}): ColonyMember => ({
   id,
@@ -226,7 +227,7 @@ test('member preset standard adds the missing roles to an older colony, once', a
   ledger.members = ledger.members.filter((m: any) => old.includes(m.id));
   await fs.writeFile(file, JSON.stringify(ledger), 'utf-8');
   // a hand-edited ledger stands for a state from before the integrity record: drop it
-  await fs.rm(path.join(path.dirname(file), 'integrity.json'), { force: true });
+  await asOlderState(path.dirname(file));
   assert.equal((await run('member', 'list')).out.members.length, 6);
 
   const first = await run('member', 'preset', 'standard');
@@ -266,7 +267,7 @@ test('a stale claim names the best other member as the takeover', async () => {
   for (const c of ledger.claims) c.lastActivityAt -= 60 * 60_000;
   await fs.writeFile(file, JSON.stringify(ledger), 'utf-8');
   // a hand-edited ledger stands for a state from before the integrity record: drop it
-  await fs.rm(path.join(path.dirname(file), 'integrity.json'), { force: true });
+  await asOlderState(path.dirname(file));
 
   // Only one engineer exists, so nobody else can take it over: the suggestion is empty, not invented.
   const swept = await run('claim', 'sweep');

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ClaimError, ClaimLedger } from '../coordination/claim-ledger.js';
 import { runCommand } from '../cli/commands.js';
+import { asOlderState } from './older-state.js';
 
 const MIN = 60_000;
 const T0 = 1_000_000_000;
@@ -191,7 +192,7 @@ async function project(name: string) {
     edit(ledger);
     await fs.writeFile(ledgerPath, JSON.stringify(ledger), 'utf-8');
     // a hand-edited ledger stands for a state from before the integrity record: drop it
-    await fs.rm(path.join(path.dirname(ledgerPath), 'integrity.json'), { force: true });
+    await asOlderState(path.dirname(ledgerPath));
   };
   await run('boot');
   return { run, editLedger };

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCommand } from '../cli/commands.js';
 import { compareVariants, type EvalResult } from '../eval/eval-core.js';
+import { asOlderState } from './older-state.js';
 
 // Findings D-2, C-2, C-3, C-4 and E-4 of the external audit.
 
@@ -53,7 +54,7 @@ test('a damaged integrity record blocks boot, and --accept-changes records a new
 test('a missing integrity record does not block (an older state is supported), but boot says so, and the next save writes a record', async () => {
   const d = await savedProject();
   const file = path.join(d, '.colony', 'integrity.json');
-  await fs.rm(file);
+  await asOlderState(path.join(d, '.colony'));
   const first = await cli(d, 'boot');
   assert.equal(first.code, 0);
   assert.match(JSON.stringify((first.output as any).boot.notes), /integrity\.json is missing/);

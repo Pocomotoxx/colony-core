@@ -10,6 +10,7 @@ import { FileVectorStore } from '../memory/file-vector-store.js';
 import { BUILTIN_AGENT_PROFILES } from '../agents/agent-profiles.js';
 import type { SerializedProposal } from '../consensus/consensus-engine.js';
 import type { Claim } from '../coordination/claim-ledger.js';
+import { AuditLog } from '../audit-log.js';
 import type { AuditAnchor, AuditEntry } from '../audit-log.js';
 import type { RouterState } from '../neural/moe-router.js';
 import type { ColonyMember, ColonyTask } from '../types.js';
@@ -68,8 +69,17 @@ export interface BootRecord {
   problems: string[];
   /** Things that do not block but are worth knowing (for example a missing integrity record). */
   notes?: string[];
+  /** Mandatory rules that differ from the ones the previous boot recorded. */
+  ruleChanges?: RuleChange[];
+  /** An integrity record exists since this boot (or an earlier one). If it is gone later, something deleted it. */
+  integrityRecord?: boolean;
   /** Head of the audit log when this boot finished; the next boot checks the log still holds it. */
   audit?: AuditAnchor;
+}
+
+export interface RuleChange {
+  path: string;
+  change: 'changed' | 'added' | 'removed';
 }
 
 export interface LoadedRule {
@@ -123,6 +133,16 @@ export async function loadRules(dir: string): Promise<{ rules: LoadedRule[]; pro
     }
   }
   return { rules, problems };
+}
+
+/** How the mandatory rules differ from the ones a boot recorded. */
+export function diffRules(before: BootRecord['rules'], now: BootRecord['rules']): RuleChange[] {
+  const old = new Map(before.map((r) => [r.path, r.sha256]));
+  const current = new Set(now.map((r) => r.path));
+  return [
+    ...now.filter((r) => old.get(r.path) !== r.sha256).map((r): RuleChange => ({ path: r.path, change: old.has(r.path) ? 'changed' : 'added' })),
+    ...before.filter((r) => !current.has(r.path)).map((r): RuleChange => ({ path: r.path, change: 'removed' })),
+  ];
 }
 
 /** Write the starter rules when the project has no rule manifest yet. Existing rules are never overwritten. */
@@ -187,6 +207,30 @@ async function readIntegrity(stateDir: string): Promise<{ state: 'ok' | 'missing
   return { state: 'damaged', record: null };
 }
 
+/** The entries of an audit file up to the first line that is damaged or breaks the hash chain, and what is wrong there. */
+function parseAudit(text: string): { entries: AuditEntry[]; lines: number; damage: string | null } {
+  const lines = text.split('\n').filter((line) => line.trim());
+  const entries: AuditEntry[] = [];
+  let damage: string | null = null;
+  for (const [i, line] of lines.entries()) {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      damage = `${AUDIT_FILE} line ${i + 1} is not valid JSON`;
+      break;
+    }
+    if (typeof entry !== 'object' || entry === null) {
+      damage = `${AUDIT_FILE} line ${i + 1} is not an audit entry`;
+      break;
+    }
+    entries.push(entry as AuditEntry);
+  }
+  const chain = AuditLog.verifyEntries(entries);
+  if (chain.ok) return { entries, lines: lines.length, damage };
+  return { entries: entries.slice(0, chain.brokenAt), lines: lines.length, damage: `audit log is broken: ${chain.reason}` };
+}
+
 /**
  * A Colony working session: the hub plus its persisted state under `<dir>/.colony/`.
  * The host (an LLM or a human) drives the colony through it; the session never calls a model.
@@ -219,6 +263,12 @@ export class ColonySession {
     const integrityProblems: string[] = [];
     const integrityNotes: string[] = [];
     const ledgerText = await readIfExists(path.join(stateDir, LEDGER_FILE));
+    const recorded = Boolean((await ColonySession.readBootRecord(dir).catch(() => null))?.integrityRecord);
+    // Every save writes the ledger before the integrity record, so a trace of the record means there was a ledger.
+    if (ledgerText === null && (recorded || (await readIntegrity(stateDir)).state !== 'missing')) {
+      if (options.acceptExternalChanges) integrityNotes.push(`${LEDGER_FILE} was missing and that was accepted: the colony starts with an empty ledger. The audit log still lists what was done before.`);
+      else integrityProblems.push(`${LEDGER_FILE} is missing although the colony saved one, so its tasks are gone. The user restores the file from a backup, or runs \`colony boot --accept-changes\` in their own terminal to start with an empty ledger.`);
+    }
     if (ledgerText !== null) {
       const ledger = JSON.parse(ledgerText) as LedgerFile;
       if (ledger.version !== 1 || !Array.isArray(ledger.members) || !Array.isArray(ledger.tasks) || !Array.isArray(ledger.proposals)) {
@@ -227,6 +277,10 @@ export class ColonySession {
       const integrity = await readIntegrity(stateDir);
       if (!options.acceptExternalChanges && integrity.state === 'damaged') {
         integrityProblems.push(`${INTEGRITY_FILE} is damaged (it is not a valid record), so the state cannot be checked against the last save. The user reviews the state, then runs \`colony boot --accept-changes\` in their own terminal to record it as the new baseline.`);
+      } else if (integrity.state === 'missing' && recorded) {
+        if (!options.acceptExternalChanges) {
+          integrityProblems.push(`${INTEGRITY_FILE} is missing although the last boot recorded that it exists, so something deleted it and the state cannot be checked against the last save. The user reviews the state, then runs \`colony boot --accept-changes\` in their own terminal to record it as the new baseline.`);
+        }
       } else if (integrity.state === 'missing') {
         integrityNotes.push(`${INTEGRITY_FILE} is missing, so this state could not be checked against a last save. That is normal for a state from before the record existed; it is also what deleting the record looks like, and the colony cannot tell which. The next save writes a new record.`);
       }
@@ -264,18 +318,19 @@ export class ColonySession {
     session.integrityNotes = integrityNotes;
     const auditText = await readIfExists(path.join(stateDir, AUDIT_FILE));
     if (auditText !== null) {
-      const entries = auditText
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line, i) => {
-          try {
-            return JSON.parse(line) as AuditEntry;
-          } catch {
-            throw new Error(`${AUDIT_FILE} line ${i + 1} is not valid JSON`);
-          }
-        });
-      hub.audit.restore(entries); // throws when the hash chain is broken
+      const { entries, lines, damage } = parseAudit(auditText);
+      if (damage && !options.acceptExternalChanges) {
+        throw new Error(`${damage}. The user reviews ${AUDIT_FILE}, then runs \`colony boot --accept-changes\` in their own terminal: it keeps the ${entries.length} valid entries before the damage and saves the damaged file next to it.`);
+      }
+      hub.audit.restore(entries);
       session.auditPersisted = entries.length;
+      if (damage) {
+        const backup = `${AUDIT_FILE}.damaged-${Date.now()}`;
+        await fs.copyFile(path.join(stateDir, AUDIT_FILE), path.join(stateDir, backup), fs.constants.COPYFILE_EXCL);
+        await writeFileAtomic(path.join(stateDir, AUDIT_FILE), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+        hub.audit.append({ type: 'audit.recovered', aggregateId: 'integrity', actor: 'host', payload: { damage, kept: entries.length, droppedLines: lines - entries.length, backup, damagedSha256: sha256(auditText) } }, Date.now());
+        session.integrityNotes.push(`${damage}. ${entries.length} valid entries were kept, ${lines - entries.length} line(s) dropped; the damaged file is ${STATE_DIR}/${backup}.`);
+      }
     }
     const integrity = await readIntegrity(stateDir);
     if (integrity.record && !options.acceptExternalChanges && !hub.audit.contains(integrity.record.audit)) {
@@ -372,15 +427,27 @@ export class ColonySession {
     }
 
     if (session && previous?.audit && !session.hub.audit.contains(previous.audit)) {
-      problems.push(`${AUDIT_FILE}: no longer holds the entry recorded at the last boot (truncated or rewritten)`);
+      const lost = `${AUDIT_FILE}: no longer holds the entry recorded at the last boot (truncated or rewritten)`;
+      if (options.acceptExternalChanges) session.integrityNotes.push(`${lost}; accepted`);
+      else problems.push(lost);
     }
 
+    // save() refuses while the state fails its integrity check
+    const saves = session !== null && session.integrityProblems.length === 0;
     let loaded: LoadedRule[] = [];
+    let ruleChanges: RuleChange[] = [];
     if (session) {
       await seedRules(dir);
       const result = await loadRules(dir);
       loaded = result.rules;
       problems.push(...result.problems);
+      if (previous?.rules) ruleChanges = diffRules(previous.rules, loaded);
+      if (ruleChanges.length > 0) {
+        const list = ruleChanges.map((c) => `${c.path} (${c.change})`).join(', ');
+        session.integrityNotes.push(`the binding rules differ from the last boot: ${list}. Tell the user; if they did not make this change, stop.`);
+        // in the log too, because the next boot compares with the new rules and has nothing to say
+        session.hub.audit.append({ type: 'rules.changed', aggregateId: 'rules', actor: 'host', payload: { changes: ruleChanges } }, Date.now());
+      }
     }
 
     const status: BootStatus =
@@ -391,8 +458,11 @@ export class ColonySession {
       dirty: revision.dirty,
       bootedAt: Date.now(),
       evidence,
-      rules: loaded.map(({ path: p, sha256: h, bytes }) => ({ path: p, sha256: h, bytes })),
+      // When nothing is saved, the change is not in the log either, so the next boot must still see it.
+      rules: saves || !previous?.rules ? loaded.map(({ path: p, sha256: h, bytes }) => ({ path: p, sha256: h, bytes })) : previous.rules,
       problems,
+      ...(ruleChanges.length > 0 ? { ruleChanges } : {}),
+      ...(saves || previous?.integrityRecord ? { integrityRecord: true } : {}),
       ...(session && session.integrityNotes.length > 0 ? { notes: session.integrityNotes } : {}),
       // A blocked boot keeps the older anchor, so the check survives it.
       audit: session && problems.length === 0 ? session.hub.audit.anchor() : previous?.audit,

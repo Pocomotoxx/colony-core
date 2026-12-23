@@ -6,6 +6,7 @@ import path from 'node:path';
 import { MoERouter, routingWords } from '../neural/moe-router.js';
 import { ColonyHub } from '../colony-hub.js';
 import { runCommand } from '../cli/commands.js';
+import { asOlderState } from './older-state.js';
 
 // No rule keyword occurs in it, not even as a substring (the keyword match is a plain substring test).
 const TEXT = 'quarterly invoice ledger sums';
@@ -172,7 +173,7 @@ test('a ledger written before the router learned still loads', async () => {
   delete ledger.router;
   await fs.writeFile(file, JSON.stringify(ledger), 'utf-8');
   // a hand-edited ledger stands for a state from before the integrity record: drop it
-  await fs.rm(path.join(path.dirname(file), 'integrity.json'), { force: true });
+  await asOlderState(path.dirname(file));
   assert.equal((await run('route', 'stats')).out.learning.outcomes, 0);
 });
 
