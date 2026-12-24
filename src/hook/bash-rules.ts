@@ -9,6 +9,8 @@
  * or a command assembled at run time is invisible here. Containment, not proof.
  */
 
+import { splitSimple, words } from './shell-paths.js';
+
 export interface BashFinding {
   decision: 'ask' | 'deny';
   reason: string;
@@ -27,13 +29,6 @@ const RULES: Rule[] = [
     pattern: /(?:cli\.js|colony(?:\.cmd|\.exe)?)["']?\s+hook\b/i,
     decision: 'deny',
     reason: 'the colony hook subcommands are called by the host, not from a shell tool; run from here they could write forged evidence or change the hook configuration',
-  },
-  {
-    name: 'colony accepts an outside change of its own state',
-    // quoted arguments are skipped whole, so a separator inside a path ("R&D") does not hide the flag
-    pattern: /\b(?:cli(?:\.js)?|colony(?:\.cmd|\.exe)?)[\\"']*\s(?:"[^"]*"|'[^']*'|[^|;&"'])*["']?--accept-changes\b/i,
-    decision: 'deny',
-    reason: 'boot --accept-changes takes a state edited outside the colony as valid, so the agent must not run it: show the user what changed and let them run it in their own terminal',
   },
   {
     name: 'git config that changes how git runs code',
@@ -98,9 +93,41 @@ const RULES: Rule[] = [
   },
 ];
 
+const COLONY_CLI = /(?:^|[\\/])(?:cli(?:\.js)?|colony(?:\.cmd|\.exe)?)$/i;
+const RUNS_TEXT = /^(?:-c|-lc|-e|\/c|-command|eval|iex|invoke-expression)$/i;
+
+/**
+ * Colony commands that carry a decision of the user. Read as words, not with one pattern over the
+ * whole text: that keeps a --reason from matching, and the time linear (a guard that runs into the
+ * host's timeout does not stop the call).
+ */
+function colonyDecisions(command: string, depth = 0): BashFinding[] {
+  const findings: BashFinding[] = [];
+  for (const simple of splitSimple(command)) {
+    // what an escaped quote or a command substitution leaves around a word
+    const ws = words(simple).map((w) => (/\s/.test(w) ? w : w.replace(/[\\)`]+$/, '')));
+    const cli = ws.findIndex((w) => COLONY_CLI.test(w));
+    if (cli >= 0) {
+      const args = ws.slice(cli + 1);
+      if (args.includes('--accept-changes')) {
+        findings.push({ decision: 'deny', reason: 'boot --accept-changes takes a state edited outside the colony as valid, so the agent must not run it: show the user what changed and let them run it in their own terminal' });
+      }
+      const hold = args.indexOf('hold');
+      if (hold >= 0 && args.indexOf('release', hold) > hold) {
+        findings.push({ decision: 'ask', reason: "releasing a hold is the user's decision; the colony cannot check that a person made it, so the guard asks" });
+      }
+    }
+    if (depth < 3) {
+      const runsText = ws.some((w) => RUNS_TEXT.test(w));
+      for (const w of ws) if (/\s/.test(w) && w.length < simple.length && (runsText || /\$\(|`/.test(w))) findings.push(...colonyDecisions(w, depth + 1));
+    }
+  }
+  return findings;
+}
+
 /** Findings of the Bash rules for one command string, worst first. */
 export function scanBashCommand(command: string): BashFinding[] {
-  const findings: BashFinding[] = [];
+  const findings: BashFinding[] = colonyDecisions(command);
   for (const rule of RULES) {
     if (rule.pattern.test(command)) findings.push({ decision: rule.decision, reason: rule.reason });
   }

@@ -7,6 +7,7 @@ import { runCommand } from '../cli/commands.js';
 import { ColonyHub } from '../colony-hub.js';
 import { ConsensusEngine } from '../consensus/consensus-engine.js';
 import { MessageBus } from '../message-bus.js';
+import { asOlderState } from './older-state.js';
 
 let root: string;
 before(async () => {
@@ -82,7 +83,7 @@ test('an audit log cut short is noticed by every command, not only at the next b
 
 test('a state from before the integrity record still opens, and the next save writes one', async () => {
   const { dir, run } = await project('legacy-state');
-  await fs.rm(path.join(dir, '.colony', 'integrity.json'));
+  await asOlderState(path.join(dir, '.colony'));
   assert.equal((await run('status')).code, 0);
   await run('task', 'add', 'A', 'B', '--role', 'engineer');
   const record = JSON.parse(await fs.readFile(path.join(dir, '.colony', 'integrity.json'), 'utf-8'));
